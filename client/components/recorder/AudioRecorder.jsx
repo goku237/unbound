@@ -1,57 +1,70 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRecorder } from "@/hooks/useRecorder";
 
-export default function AudioRecorder() {
-  const {
-    startRecording,
-    stopRecording,
-    isRecording,
-    audioBlob,
-    resetRecording,
-  } = useRecorder();
+function fmtTime(s) {
+  const m = Math.floor(s / 60).toString().padStart(2, "0");
+  const sec = (s % 60).toString().padStart(2, "0");
+  return `${m}:${sec}`;
+}
 
-  const [audioURL, setAudioURL] = useState(null);
+export default function AudioRecorder() {
+  const { startRecording, stopRecording, isRecording, audioBlob, resetRecording, error } = useRecorder();
+  const [url, setUrl] = useState(null);
+  const [seconds, setSeconds] = useState(0);
+  const timerRef = useRef(null);
+  const urlRef = useRef(null);
+
+  useEffect(() => {
+    if (isRecording) { setSeconds(0); timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000); }
+    else clearInterval(timerRef.current);
+    return () => clearInterval(timerRef.current);
+  }, [isRecording]);
 
   useEffect(() => {
     if (audioBlob) {
-      const url = URL.createObjectURL(audioBlob);
-      setAudioURL(url);
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      const u = URL.createObjectURL(audioBlob);
+      urlRef.current = u; setUrl(u);
+    } else {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null; setUrl(null);
     }
+    return () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); };
   }, [audioBlob]);
 
   return (
-    <div className="p-6 border rounded-xl w-full max-w-md">
-      <h2 className="text-xl font-semibold mb-4">🎙 Record Audio</h2>
-
-      {!isRecording ? (
-        <button
-          onClick={startRecording}
-          className="px-4 py-2 bg-green-600 text-white rounded"
-        >
-          Start Recording
-        </button>
-      ) : (
-        <button
-          onClick={stopRecording}
-          className="px-4 py-2 bg-red-600 text-white rounded"
-        >
-          Stop Recording
-        </button>
-      )}
-
-      {audioURL && (
-        <div className="mt-4">
-          <audio controls src={audioURL} />
-          <button
-            onClick={resetRecording}
-            className="mt-2 text-sm text-gray-500 underline"
-          >
-            Record again
-          </button>
-        </div>
-      )}
+    <div className="recorder">
+      <div className="recorder-preview audio">
+        {isRecording ? (
+          <div style={{textAlign:"center"}}>
+            <div className="live-badge"><span className="live-dot"></span>Recording</div>
+            <div style={{fontSize: 40, marginBottom: 8, color: "#c4b5fd"}}>?</div>
+            <div className="timer">{fmtTime(seconds)}</div>
+          </div>
+        ) : url ? (
+          <div style={{width:"100%", padding: 24}}>
+            <p className="muted" style={{margin:"0 0 10px", fontSize:"0.82rem"}}>Recording ready</p>
+            <audio className="audio-player" controls src={url} />
+          </div>
+        ) : (
+          <div className="recorder-idle">
+            <div className="mic-icon">??</div>
+            <p>Click start to record audio.</p>
+          </div>
+        )}
+      </div>
+      <div className="controls">
+        {!isRecording ? (
+          <button className="btn btn-primary" onClick={startRecording}>Start recording</button>
+        ) : (
+          <button className="btn btn-danger" onClick={stopRecording}>Stop</button>
+        )}
+        {audioBlob && !isRecording && <button className="btn btn-ghost" onClick={resetRecording}>Discard</button>}
+        {isRecording && <span className="timer">{fmtTime(seconds)}</span>}
+      </div>
+      {error && <div className="status-line error">{error}</div>}
     </div>
   );
 }

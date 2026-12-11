@@ -1,125 +1,175 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRecorder } from "@/hooks/useRecorder";
 import { blobToArrayBuffer } from "@/utils/blobToArrayBuffer";
 import { generateEncryptionKey } from "@/utils/generateKey";
 import { encryptAudio } from "@/components/encryption/encryptAudio";
 import { uploadToIPFS } from "@/components/ipfs/ipfsClient";
-
+import { exportKey, bufToBase64 } from "@/utils/crypto";
+import { saveVaultItem } from "@/utils/vault";
 import { keccak256, toHex, parseEther } from "viem";
 import { registerContent } from "@/lib/web3/register";
 
-export default function RecorderWithUpload({ onUploaded }) {
-  const {
-    startRecording,
-    stopRecording,
-    isRecording,
-    audioBlob,
-    resetRecording,
-  } = useRecorder();
+function fmtTime(s) {
+  const m = Math.floor(s / 60).toString().padStart(2, "0");
+  const sec = (s % 60).toString().padStart(2, "0");
+  return `${m}:${sec}`;
+}
 
+export default function RecorderWithUpload({ onUploaded, onVaultChange }) {
+  const { startRecording, stopRecording, isRecording, audioBlob, resetRecording, error } = useRecorder();
   const [status, setStatus] = useState("idle");
+  const [msg, setMsg] = useState("");
   const [cid, setCid] = useState(null);
+  const [contentId, setContentId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const timerRef = useRef(null);
+  const audioUrlRef = useRef(null);
+  const [audioUrl, setAudioUrl] = useState(null);
+
+  useEffect(() => {
+    if (isRecording) {
+      setSeconds(0);
+      timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+    } else {
+      clearInterval(timerRef.current);
+    }
+    return () => clearInterval(timerRef.current);
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (audioBlob) {
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      const u = URL.createObjectURL(audioBlob);
+      audioUrlRef.current = u;
+      setAudioUrl(u);
+    } else {
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+      setAudioUrl(null);
+    }
+    return () => { if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current); };
+  }, [audioBlob]);
 
   const handleUpload = async () => {
+    const start = performance.now();
     try {
       if (!audioBlob) return;
+      setBusy(true);
+      setStatus("encrypting");
+      setMsg("Encrypting locally (AES-256-GCM)...");
 
-      setStatus("Encrypting...");
-
-      // 1. Convert blob → buffer
       const buffer = await blobToArrayBuffer(audioBlob);
-
-      // 2. Generate AES key
       const key = await generateEncryptionKey();
+      const { encryptedBuffer, iv } = await encryptAudio(buffer, key);
 
-      // 3. Encrypt audio
-      const { encryptedBuffer } = await encryptAudio(buffer, key);
-
-      setStatus("Uploading to IPFS...");
-
-      // 4. Upload encrypted data to IPFS
+      setStatus("uploading");
+      setMsg("Uploading encrypted blob to IPFS...");
       const result = await uploadToIPFS(encryptedBuffer);
-
       setCid(result.cid);
 
-      // 5. Generate bytes32 contentId
-      const contentId = keccak256(
-        toHex(result.cid)
-      );
+      const cId = keccak256(toHex(result.cid));
+      setContentId(cId);
 
-      setStatus("Registering on blockchain...");
+      setStatus("registering");
+      setMsg("Registering content on-chain (confirm in wallet)...");
+      await registerContent(cId, result.cid, parseEther("0.01"));
 
-      // 6. Register content on-chain
-      await registerContent(
-        contentId,
-        result.cid,
-        parseEther("0.01")
-      );
+      const keyStr = await exportKey(key);
+      const ivStr = bufToBase64(iv);
+      saveVaultItem({
+        kind: "audio",
+        cid: result.cid,
+        contentId: cId,
+        key: keyStr,
+        iv: ivStr,
+        mimeType: "audio/webm",
+        createdAt: new Date().toISOString(),
+        size: result.size,
+      });
+      onVaultChange && onVaultChange();
 
-      // 7. Notify page
-      onUploaded(contentId, result.cid);
-
-      setStatus("Upload & registration complete ✅");
+      const uploadTime = Math.max(1, Math.round((performance.now() - start) / 1000));
+      onUploaded && onUploaded(cId, result.cid, uploadTime, true);
+      setStatus("done");
+      setMsg("Encrypted, stored, and registered on-chain.");
     } catch (err) {
       console.error(err);
-      setStatus("Error occurred ❌");
+      const m = err?.shortMessage || err?.message || "Something went wrong";
+      setStatus("error");
+      setMsg(m.includes("User rejected") ? "Transaction rejected in wallet." : `Error: ${m}`);
+      const uploadTime = Math.max(1, Math.round((performance.now() - start) / 1000));
+      onUploaded && onUploaded(null, null, uploadTime, false);
+    } finally {
+      setBusy(false);
     }
   };
 
+  const reset = () => { resetRecording(); setStatus("idle"); setMsg(""); setCid(null); setContentId(null); setSeconds(0); };
+
   return (
-    <div className="p-6 border rounded-xl w-full max-w-md">
-      <h2 className="text-xl font-semibold mb-4">
-        🎙 Secure Audio Recorder
-      </h2>
+    <div className="recorder">
+      <div className="recorder-preview audio">
+        {isRecording ? (
+          <>
+            <div className="live-badge"><span className="live-dot"></span>Recording</div>
+            <div style={{textAlign:"center"}}>
+              <div style={{fontSize: 40, marginBottom: 8, color: "#c4b5fd"}}>?</div>
+              <div className="timer">{fmtTime(seconds)}</div>
+              <p className="muted" style={{margin:"6px 0 0", fontSize: "0.82rem"}}>Microphone is live</p>
+            </div>
+          </>
+        ) : audioUrl ? (
+          <div style={{width:"100%", padding: 24}}>
+            <p className="muted" style={{margin:"0 0 10px", fontSize:"0.82rem"}}>Recording ready</p>
+            <audio className="audio-player" controls src={audioUrl} />
+          </div>
+        ) : (
+          <div className="recorder-idle">
+            <div className="mic-icon">??</div>
+            <p>Record audio locally in your browser.</p>
+          </div>
+        )}
+      </div>
 
-      {!isRecording ? (
-        <button
-          onClick={startRecording}
-          className="px-4 py-2 bg-green-600 text-white rounded"
-        >
-          Start Recording
-        </button>
-      ) : (
-        <button
-          onClick={stopRecording}
-          className="px-4 py-2 bg-red-600 text-white rounded"
-        >
-          Stop Recording
-        </button>
-      )}
+      <div className="controls">
+        {!isRecording ? (
+          <button className="btn btn-primary" onClick={startRecording} disabled={busy}>Start recording</button>
+        ) : (
+          <button className="btn btn-danger" onClick={stopRecording}>Stop recording</button>
+        )}
+        {audioBlob && !isRecording && (
+          <>
+            <button className="btn btn-secondary" onClick={handleUpload} disabled={busy}>
+              {busy ? "Working..." : "Encrypt & upload"}
+            </button>
+            <button className="btn btn-ghost" onClick={reset} disabled={busy}>Discard</button>
+          </>
+        )}
+        {isRecording && <span className="timer">{fmtTime(seconds)}</span>}
+      </div>
 
-      {audioBlob && (
-        <div className="mt-4 space-y-2">
-          <audio controls src={URL.createObjectURL(audioBlob)} />
-
-          <button
-            onClick={handleUpload}
-            className="px-4 py-2 bg-blue-600 text-white rounded"
-          >
-            Encrypt & Upload
-          </button>
-
-          <button
-            onClick={resetRecording}
-            className="block text-sm text-gray-500 underline"
-          >
-            Record again
-          </button>
-        </div>
-      )}
-
-      {status !== "idle" && (
-        <p className="mt-3 text-sm text-gray-600">
-          {status}
-        </p>
-      )}
+      {error && <div className="status-line error">{error}</div>}
+      {msg && <div className={`status-line ${status === "error" ? "error" : status === "done" ? "success" : "warn"}`}>{msg}</div>}
 
       {cid && (
-        <p className="mt-2 text-sm break-all">
-          <strong>CID:</strong> {cid}
-        </p>
+        <div className="result-box">
+          <div className="result-row">
+            <div>
+              <div className="result-label">IPFS CID</div>
+              <div className="mono">{cid}</div>
+            </div>
+            <a className="btn btn-ghost btn-sm" href={`https://gateway.pinata.cloud/ipfs/${cid}`} target="_blank" rel="noreferrer">View on IPFS ?</a>
+          </div>
+          {contentId && (
+            <div>
+              <div className="result-label">Content ID (on-chain)</div>
+              <div className="mono" style={{fontSize: "0.72rem"}}>{contentId}</div>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

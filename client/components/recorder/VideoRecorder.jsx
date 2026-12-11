@@ -1,88 +1,176 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useMediaRecorder } from "@/hooks/useMediaRecorder";
+import { useState, useRef, useEffect } from "react";
+import { useVideoRecorder } from "@/hooks/useVideoRecorder";
 import { blobToArrayBuffer } from "@/utils/blobToArrayBuffer";
 import { generateEncryptionKey } from "@/utils/generateKey";
-import { encryptAudio } from "@/components/encryption/encryptAudio";
+import { encryptVideo } from "@/components/encryption/encryptVideo";
 import { uploadToIPFS } from "@/components/ipfs/ipfsClient";
+import { registerContent } from "@/lib/web3/register";
+import { exportKey, bufToBase64 } from "@/utils/crypto";
+import { saveVaultItem } from "@/utils/vault";
+import { parseEther } from "viem";
 
-export default function VideoRecorder() {
-  const videoRef = useRef(null);
-  const {
-    startRecording,
-    stopRecording,
-    isRecording,
-    mediaBlob,
-    stream,
-    reset,
-  } = useMediaRecorder({ video: true });
+function fmtTime(s) {
+  const m = Math.floor(s / 60).toString().padStart(2, "0");
+  const sec = (s % 60).toString().padStart(2, "0");
+  return `${m}:${sec}`;
+}
 
-  const [status, setStatus] = useState("");
+export default function VideoRecorder({ onUploaded, onVaultChange }) {
+  const { startRecording, stopRecording, isRecording, videoBlob, resetRecording, streamRef, error } = useVideoRecorder();
+  const liveVideoRef = useRef(null);
+  const [status, setStatus] = useState("idle");
+  const [msg, setMsg] = useState("");
   const [cid, setCid] = useState(null);
+  const [contentId, setContentId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const timerRef = useRef(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const previewRef = useRef(null);
 
   useEffect(() => {
-    if (videoRef.current && stream) {
-      videoRef.current.srcObject = stream;
+    if (isRecording) {
+      setSeconds(0);
+      timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+    } else {
+      clearInterval(timerRef.current);
     }
-  }, [stream]);
+    return () => clearInterval(timerRef.current);
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (isRecording && streamRef?.current && liveVideoRef.current) {
+      liveVideoRef.current.srcObject = streamRef.current;
+    } else if (liveVideoRef.current) {
+      liveVideoRef.current.srcObject = null;
+    }
+  }, [isRecording, streamRef]);
+
+  useEffect(() => {
+    if (videoBlob) {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      const u = URL.createObjectURL(videoBlob);
+      previewRef.current = u;
+      setPreviewUrl(u);
+    } else {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      previewRef.current = null;
+      setPreviewUrl(null);
+    }
+    return () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); };
+  }, [videoBlob]);
 
   const handleUpload = async () => {
+    const start = performance.now();
     try {
-      setStatus("Encrypting...");
+      if (!videoBlob) return;
+      setBusy(true);
+      setStatus("encrypting");
+      setMsg("Encrypting locally (AES-256-GCM)...");
 
-      const buffer = await blobToArrayBuffer(mediaBlob);
+      const buffer = await blobToArrayBuffer(videoBlob);
       const key = await generateEncryptionKey();
-      const { encryptedBuffer } = await encryptAudio(buffer, key);
+      const { encryptedBuffer, iv, contentId: cId } = await encryptVideo(buffer, key);
 
-      setStatus("Uploading to IPFS...");
-      const res = await uploadToIPFS(encryptedBuffer);
+      setStatus("uploading");
+      setMsg("Uploading encrypted blob to IPFS...");
+      const result = await uploadToIPFS(encryptedBuffer);
+      setCid(result.cid);
+      setContentId(cId);
 
-      setCid(res.cid);
-      setStatus("Upload complete ✅");
-    } catch (e) {
-      console.error(e);
-      setStatus("Error ❌");
+      setStatus("registering");
+      setMsg("Registering content on-chain (confirm in wallet)...");
+      await registerContent(cId, result.cid, parseEther("0.02"));
+
+      const keyStr = await exportKey(key);
+      const ivStr = bufToBase64(iv);
+      saveVaultItem({
+        kind: "video",
+        cid: result.cid,
+        contentId: cId,
+        key: keyStr,
+        iv: ivStr,
+        mimeType: "video/webm",
+        createdAt: new Date().toISOString(),
+        size: result.size,
+      });
+      onVaultChange && onVaultChange();
+
+      const uploadTime = Math.max(1, Math.round((performance.now() - start) / 1000));
+      onUploaded && onUploaded(cId, result.cid, uploadTime, true);
+      setStatus("done");
+      setMsg("Encrypted, stored, and registered on-chain.");
+    } catch (err) {
+      console.error(err);
+      const m = err?.shortMessage || err?.message || "Something went wrong";
+      setStatus("error");
+      setMsg(m.includes("User rejected") ? "Transaction rejected in wallet." : `Error: ${m}`);
+      const uploadTime = Math.max(1, Math.round((performance.now() - start) / 1000));
+      onUploaded && onUploaded(null, null, uploadTime, false);
+    } finally {
+      setBusy(false);
     }
   };
 
+  const reset = () => { resetRecording(); setStatus("idle"); setMsg(""); setCid(null); setContentId(null); setSeconds(0); };
+
   return (
-    <div className="p-6 border rounded-xl max-w-xl">
-      <h2 className="text-xl font-semibold mb-4">🎥 Secure Video Recorder</h2>
+    <div className="recorder">
+      <div className="recorder-preview">
+        {isRecording ? (
+          <>
+            <div className="live-badge"><span className="live-dot"></span>Recording {fmtTime(seconds)}</div>
+            <video ref={liveVideoRef} autoPlay muted playsInline />
+          </>
+        ) : previewUrl ? (
+          <video controls src={previewUrl} playsInline />
+        ) : (
+          <div className="recorder-idle">
+            <div className="mic-icon">??</div>
+            <p>Record video locally in your browser.</p>
+          </div>
+        )}
+      </div>
 
-      <video
-        ref={videoRef}
-        autoPlay
-        muted
-        className="w-full rounded mb-3"
-      />
+      <div className="controls">
+        {!isRecording ? (
+          <button className="btn btn-primary" onClick={startRecording} disabled={busy}>Start recording</button>
+        ) : (
+          <button className="btn btn-danger" onClick={stopRecording}>Stop recording</button>
+        )}
+        {videoBlob && !isRecording && (
+          <>
+            <button className="btn btn-secondary" onClick={handleUpload} disabled={busy}>
+              {busy ? "Working..." : "Encrypt & upload"}
+            </button>
+            <button className="btn btn-ghost" onClick={reset} disabled={busy}>Discard</button>
+          </>
+        )}
+        {isRecording && <span className="timer">{fmtTime(seconds)}</span>}
+      </div>
 
-      {!isRecording ? (
-        <button onClick={startRecording}>Start Recording</button>
-      ) : (
-        <button onClick={stopRecording}>Stop Recording</button>
+      {error && <div className="status-line error">{error}</div>}
+      {msg && <div className={`status-line ${status === "error" ? "error" : status === "done" ? "success" : "warn"}`}>{msg}</div>}
+
+      {cid && (
+        <div className="result-box">
+          <div className="result-row">
+            <div>
+              <div className="result-label">IPFS CID</div>
+              <div className="mono">{cid}</div>
+            </div>
+            <a className="btn btn-ghost btn-sm" href={`https://gateway.pinata.cloud/ipfs/${cid}`} target="_blank" rel="noreferrer">View on IPFS ?</a>
+          </div>
+          {contentId && (
+            <div>
+              <div className="result-label">Content ID (on-chain)</div>
+              <div className="mono" style={{fontSize: "0.72rem"}}>{contentId}</div>
+            </div>
+          )}
+        </div>
       )}
-
-      {mediaBlob && (
-        <>
-          <video
-            controls
-            src={URL.createObjectURL(mediaBlob)}
-            className="w-full mt-3"
-          />
-
-          <button onClick={handleUpload} className="mt-2">
-            Encrypt & Upload
-          </button>
-
-          <button onClick={reset} className="block text-sm">
-            Record again
-          </button>
-        </>
-      )}
-
-      {status && <p>{status}</p>}
-      {cid && <p>CID: {cid}</p>}
     </div>
   );
 }

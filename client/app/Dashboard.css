@@ -1,0 +1,89 @@
+.dashboard-bg {
+  min-height: 100vh;
+  background: url('https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExZDNqaHVlNWMwbW94bnBxbm9xbDg3MjdmdTdvbzZtYWdkaWZpNWViMiZlcD12MV9naWZzX3NlYXJjaCZjdD1n/eJoZAwRN9OI5QjthIE/giphy.gif') center center/cover no-repeat, linear-gradient(135deg, #181824 0%, #23243a 60%, #2d2f4a 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dashboard-card {
+  background: rgba(34, 36, 52, 0.98);
+  border-radius: 24px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  padding: 48px 32px;
+  max-width: 700px;
+  width: 100%;
+  text-align: center;
+}
+.dashboard-title {
+  font-size: 5rem;
+  font-weight: 800;
+  color: #a78bfa;
+  margin-bottom: 24px;
+  letter-spacing: -1px;
+  font-family: 'Montserrat', 'Segoe UI', 'Arial', sans-serif;
+  text-shadow: 0 2px 8px #0004;
+}
+
+.dashboard-card,
+.dashboard-section-title,
+.dashboard-section,
+.dashboard-divider,
+.analytics-card,
+.analytics-card h3,
+.analytics-card span,
+.analytics-card div,
+.dashboard-btn,
+.text-xl,
+.font-semibold,
+.mb-4,
+.text-sm,
+.font-bold {
+  font-family: 'Montserrat', 'Segoe UI', 'Arial', sans-serif !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.5px;
+}
+
+.dashboard-btn {
+  font-family: 'Montserrat', 'Segoe UI', 'Arial', sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  color: #fff;
+  background: linear-gradient(90deg,#373a56,#7c3aed);
+  border-radius: 8px;
+  padding: 10px 24px;
+  border: none;
+  box-shadow: 0 2px 8px #0004;
+  letter-spacing: -0.5px;
+  transition: background 0.2s;
+  cursor: pointer;
+  margin-bottom: 18px;
+}
+.dashboard-section {
+  margin-bottom: 40px;
+}
+.dashboard-section-title {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #a78bfa;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dashboard-divider {
+  border: none;
+  border-top: 2px solid #23243a;
+  margin: 32px 0;
+}
+
+.analytics-card {
+  background: #23243a;
+  color: #e0e7ff;
+  border-radius: 16px;
+  box-shadow: 0 2px 12px #0006;
+  padding: 24px 20px;
+  min-width: 220px;
+  margin: 0 auto 24px auto;
+  border: 1.5px solid #373a56;
+  text-align: left;
+}

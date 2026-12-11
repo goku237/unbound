@@ -1,4 +1,4 @@
-import { walletClient } from "./wallet";
+import { getWalletClient } from "./wallet";
 import {
   UNBOUND_STUDIO_ABI,
   UNBOUND_STUDIO_ADDRESS,
@@ -9,6 +9,7 @@ export async function registerContent(
   cid: string,
   price: bigint
 ) {
+  const walletClient = getWalletClient();
   const [account] = await walletClient.requestAddresses();
 
   return walletClient.writeContract({

@@ -1,5 +1,5 @@
 // client/lib/web3/unlock.ts
-import { walletClient } from "./wallet";
+import { getWalletClient } from "./wallet";
 import {
   UNBOUND_STUDIO_ABI,
   UNBOUND_STUDIO_ADDRESS,
@@ -9,6 +9,7 @@ export async function unlockContent(
   contentId: `0x${string}`,
   price: bigint
 ) {
+  const walletClient = getWalletClient();
   const [account] = await walletClient.requestAddresses();
 
   return walletClient.writeContract({

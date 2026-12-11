@@ -22,12 +22,21 @@ export default function UnlockGate({
 
   useEffect(() => {
     (async () => {
-      const user = await getWalletAddress();
-      const access = await hasAccess(contentId, user);
-      const hasAccessBool = typeof access === "boolean" ? access : false;
-      setUnlocked(hasAccessBool);
-      setLoading(false);
-      if (hasAccessBool) onUnlocked();
+      try {
+        const user = await getWalletAddress();
+        let access = false;
+        try {
+          access = await hasAccess(contentId, user);
+        } catch (err) {
+          // If contract reverts (content not found), treat as no access
+          access = false;
+        }
+        const hasAccessBool = typeof access === "boolean" ? access : false;
+        setUnlocked(hasAccessBool);
+        if (hasAccessBool) onUnlocked();
+      } finally {
+        setLoading(false);
+      }
     })();
   }, [contentId, onUnlocked]);
 
